@@ -98,13 +98,17 @@ non-zero. **Auth:** none (deployment-time). The stored `Config` also includes
 `max_batch_size`, initialised to `MAX_SWEEP` (20), which bounds every batched
 entrypoint.
 
-### `create_grant(sponsor, beneficiary, institution, token_id, term_amount: i128, terms_total: u32) -> Result<u64, Error>`
+### `create_grant(sponsor, beneficiary, institution, token_id, term_amount: i128, terms_total: u32, dispute_window: Option<u64>) -> Result<u64, Error>`
 Creates a grant and pulls `term_amount × terms_total` from the sponsor into
 the contract. `beneficiary` is the student address, recorded for attribution
 and dashboards; it has no authority over grant state and can never receive
-escrowed funds. Rejects unverified institutions, non-positive amounts, zero
-terms, and overflow. **Auth:** `sponsor`. Emits `grant_created`. Returns the
-grant id.
+escrowed funds. `dispute_window` optionally overrides the contract's default
+window for this grant; when `Some(seconds)`, it must be between 1 hour
+(`3_600`s) and 90 days (`7_776_000`s) or the call fails with
+`InvalidDisputeWindow`. When `None`, the contract-wide `dispute_window` from
+`initialize` is used. Also rejects unverified institutions, non-positive
+amounts, zero terms, and overflow. **Auth:** `sponsor`. Emits `grant_created`.
+Returns the grant id.
 
 ### `attest_term(grant_id: u64, term_index: u32, evidence_hash: Option<String>) -> Result<(), Error>`
 The institution attests a completed term. Only the grant's *next* term is

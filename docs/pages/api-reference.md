@@ -729,7 +729,7 @@ Result&lt;`()`, [`EscrowError`](#errors-tuition-escrow-escrowerror)&gt; — no v
 #### `tuition_escrow.create_grant`
 
 ```text
-create_grant(sponsor: address, beneficiary: address, institution: address, token_id: address, term_amount: i128, terms_total: u32) -> Result<u64, EscrowError>
+create_grant(sponsor: address, beneficiary: address, institution: address, token_id: address, term_amount: i128, terms_total: u32, dispute_window: Option<u64>) -> Result<u64, EscrowError>
 ```
 
 Creates a grant and pulls the full commitment into escrow.
@@ -737,6 +737,11 @@ Creates a grant and pulls the full commitment into escrow.
 Transfers `term_amount * terms_total` from `sponsor` to this contract,
 so a grant is fully collateralised from the moment it exists. A sponsor
 cannot promise money it does not have.
+
+`dispute_window` optionally overrides the contract-wide default set at
+[`Self::initialize`] for this grant. When `Some(seconds)`, it must fall
+within [`MIN_DISPUTE_WINDOW`]..=[`MAX_DISPUTE_WINDOW`] (1 hour to 90
+days); when `None`, the contract's default window is used.
 
 Authorises: `sponsor`.
 
@@ -748,6 +753,7 @@ Authorises: `sponsor`.
 | `token_id` | `address` | — |
 | `term_amount` | `i128` | — |
 | `terms_total` | `u32` | — |
+| `dispute_window` | Option&lt;`u64`&gt; | — |
 
 **Returns**
 
@@ -1251,7 +1257,7 @@ Protocol configuration, set once at initialization.
 | Field | Type | Description |
 |---|---|---|
 | `admin` | `address` | Resolves disputes. Intentionally a distinct role from the registry admin. |
-| `dispute_window` | `u64` | Seconds a sponsor has to dispute after an attestation. |
+| `dispute_window` | `u64` | Default seconds a sponsor has to dispute after an attestation, used when<br>a grant does not specify a custom window. |
 | `max_batch_size` | `u32` | Maximum number of grants processed by a single batched call. |
 | `registry` | `address` | `institution-registry` contract consulted for payee legitimacy. |
 
@@ -1269,6 +1275,7 @@ registered payout address can receive it.
 |---|---|---|
 | `beneficiary` | `address` | The student. Recorded for attribution and off-chain display only;<br>this address can never receive escrowed funds. |
 | `created_at` | `u64` | — |
+| `dispute_window` | `u64` | Effective seconds a sponsor has to dispute an attestation for this<br>grant — either the per-grant override passed at creation or the<br>contract-wide default from [`Config`]. |
 | `institution` | `address` | Institution address as registered in `institution-registry`. |
 | `next_term` | `u32` | Index of the next term to settle. Equals `terms_total` when done. |
 | `sponsor` | `address` | — |
@@ -1377,7 +1384,7 @@ Terms settle strictly in order. A term moves
 | <a id="error-tuition-escrow-escrowerror-14"></a>14 | `DisputeWindowClosed` | The sponsor's dispute window has already closed. |
 | <a id="error-tuition-escrow-escrowerror-15"></a>15 | `Overflow` | `term_amount * terms_total` overflowed i128. |
 | <a id="error-tuition-escrow-escrowerror-16"></a>16 | `SettlementInFlight` | A term is attested or disputed, so the grant cannot be cancelled yet. |
-| <a id="error-tuition-escrow-escrowerror-17"></a>17 | `InvalidDisputeWindow` | The configured dispute window was zero. |
+| <a id="error-tuition-escrow-escrowerror-17"></a>17 | `InvalidDisputeWindow` | The configured dispute window was zero or outside the allowed range. |
 | <a id="error-tuition-escrow-escrowerror-18"></a>18 | `BatchTooLarge` | A batch operation received more grant ids than it supports. |
 | <a id="error-tuition-escrow-escrowerror-19"></a>19 | `InvalidEvidenceHash` | An evidence hash was empty or exceeded `MAX_EVIDENCE_HASH_LEN`. |
 | <a id="error-tuition-escrow-escrowerror-20"></a>20 | `TemplateNotFound` | No template exists under the supplied id. |

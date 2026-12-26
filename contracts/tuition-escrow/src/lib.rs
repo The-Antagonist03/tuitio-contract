@@ -67,6 +67,16 @@ const ENTRY_TTL_EXTEND: u32 = DAY_IN_LEDGERS * 90;
 /// Maximum grants a single prune call will inspect.
 const MAX_PRUNE: u32 = 20;
 
+const HOUR_IN_SECONDS: u64 = 60 * 60;
+const DAY_IN_SECONDS: u64 = 24 * HOUR_IN_SECONDS;
+/// Shortest per-grant dispute window allowed (1 hour). Prevents a window so
+/// short that a sponsor cannot realistically react to an attestation.
+pub const MIN_DISPUTE_WINDOW: u64 = HOUR_IN_SECONDS;
+/// Longest per-grant dispute window allowed (90 days). Prevents a misconfigured
+/// or hostile window from locking funds past the persistent entry TTL
+/// (`ENTRY_TTL_EXTEND`) or overflowing `attested_at + dispute_window`.
+pub const MAX_DISPUTE_WINDOW: u64 = DAY_IN_SECONDS * 90;
+
 #[contract]
 pub struct TuitionEscrow;
 
@@ -142,6 +152,11 @@ assert_eq!(escrow.get_config().dispute_window, 604_800);
     /// so a grant is fully collateralised from the moment it exists. A sponsor
     /// cannot promise money it does not have.
     ///
+    /// `dispute_window` optionally overrides the contract-wide default set at
+    /// [`Self::initialize`] for this grant. When `Some(seconds)`, it must fall
+    /// within [`MIN_DISPUTE_WINDOW`]..=[`MAX_DISPUTE_WINDOW`] (1 hour to 90
+    /// days); when `None`, the contract's default window is used.
+    ///
     /// Authorises: `sponsor`.
     #[cfg_attr(
         not(target_family = "wasm"),
@@ -175,11 +190,13 @@ let grant_id = escrow.create_grant(
     &token_id,
     &50_0000000, // per term, 7 decimals
     &4,
+    &None, // dispute window override; None uses the contract default
 );
 assert_eq!(escrow.locked_amount(&grant_id), 200_0000000);
 ```
 "#
     )]
+    #[allow(clippy::too_many_arguments)]
     pub fn create_grant(
         env: Env,
         sponsor: Address,
@@ -188,6 +205,7 @@ assert_eq!(escrow.locked_amount(&grant_id), 200_0000000);
         token_id: Address,
         term_amount: i128,
         terms_total: u32,
+        dispute_window: Option<u64>,
     ) -> Result<u64, EscrowError> {
         sponsor.require_auth();
         let config = Self::config(&env)?;
@@ -198,6 +216,16 @@ assert_eq!(escrow.locked_amount(&grant_id), 200_0000000);
         if terms_total == 0 {
             return Err(EscrowError::InvalidTermCount);
         }
+
+        let effective_window = match dispute_window {
+            Some(window) => {
+                if !(MIN_DISPUTE_WINDOW..=MAX_DISPUTE_WINDOW).contains(&window) {
+                    return Err(EscrowError::InvalidDisputeWindow);
+                }
+                window
+            }
+            None => config.dispute_window,
+        };
 
         let registry_client = RegistryClient::new(&env, &config.registry);
         if !registry_client.is_verified(&institution) {
@@ -232,6 +260,7 @@ assert_eq!(escrow.locked_amount(&grant_id), 200_0000000);
             total_released: 0,
             total_refunded: 0,
             total_disputed: 0,
+            dispute_window: effective_window,
         };
         Self::put_grant(&env, grant_id, &grant);
         Self::index_beneficiary(&env, &beneficiary, grant_id);
@@ -290,7 +319,7 @@ assert_eq!(escrow.locked_amount(&grant_id), 200_0000000);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 escrow.attest_term(&grant_id, &0, &None);
 assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Attested);
 ```
@@ -302,7 +331,7 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Attested);
         term_index: u32,
         evidence_hash: Option<String>,
     ) -> Result<(), EscrowError> {
-        let config = Self::config(&env)?;
+        Self::config(&env)?;
         let grant = Self::get_grant_or_err(&env, grant_id)?;
         grant.institution.require_auth();
 
@@ -326,7 +355,9 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Attested);
         let now = env.ledger().timestamp();
         term.status = TermStatus::Attested;
         term.attested_at = now;
-        term.release_after = now + config.dispute_window;
+        term.release_after = now
+            .checked_add(grant.dispute_window)
+            .ok_or(EscrowError::Overflow)?;
         term.evidence_hash = evidence_hash.clone();
         Self::put_term(&env, grant_id, term_index, &term);
         #[cfg(any(test, debug_assertions))]
@@ -377,7 +408,7 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Attested);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 # escrow.attest_term(&grant_id, &0, &None);
 # env.ledger().with_mut(|l| l.timestamp += 604_801);
 escrow.release_term(&grant_id, &0);
@@ -467,7 +498,7 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Released);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 # escrow.attest_term(&grant_id, &0, &None);
 # env.ledger().with_mut(|l| l.timestamp += 604_801);
 let released = escrow.sweep(&vec![&env, grant_id]);
@@ -579,7 +610,7 @@ assert_eq!(released, 1);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 # escrow.attest_term(&grant_id, &0, &None);
 escrow.dispute_term(&grant_id, &0);
 assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Disputed);
@@ -648,7 +679,7 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Disputed);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 # escrow.attest_term(&grant_id, &0, &None);
 # escrow.dispute_term(&grant_id, &0);
 escrow.resolve_dispute(&grant_id, &0, &false); // refund the sponsor
@@ -746,7 +777,7 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Refunded);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 escrow.cancel_grant(&grant_id);
 assert_eq!(escrow.get_grant(&grant_id).status, GrantStatus::Cancelled);
 ```
@@ -845,7 +876,7 @@ assert_eq!(escrow.get_grant(&grant_id).status, GrantStatus::Cancelled);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 # escrow.cancel_grant(&grant_id);
 let pruned = escrow.prune(&vec![&env, grant_id]);
 assert_eq!(pruned, 1);
@@ -961,6 +992,9 @@ assert_eq!(pruned, 1);
             total_released: 0,
             total_refunded: 0,
             total_disputed: 0,
+            // Multi-token grants take the contract-wide window: there is no
+            // per-grant override on this entrypoint to carry one.
+            dispute_window: config.dispute_window,
         };
         Self::put_grant(&env, grant_id, &grant);
         Self::index_beneficiary(&env, &beneficiary, grant_id);
@@ -1101,6 +1135,9 @@ assert_eq!(pruned, 1);
             token_id,
             term_amount,
             terms_total,
+            // Templates carry an amount and a term count, not a window, so a
+            // grant made from one takes the contract-wide default.
+            None,
         )
     }
 
@@ -1131,7 +1168,7 @@ assert_eq!(pruned, 1);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 let grant = escrow.get_grant(&grant_id);
 assert_eq!(grant.terms_total, 4);
 ```
@@ -1166,7 +1203,7 @@ assert_eq!(grant.terms_total, 4);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Pending);
 ```
 "#
@@ -1209,7 +1246,7 @@ assert_eq!(escrow.get_term(&grant_id, &0).status, TermStatus::Pending);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 assert_eq!(escrow.get_terms(&grant_id).len(), 4);
 ```
 "#
@@ -1287,7 +1324,7 @@ assert_eq!(escrow.get_terms(&grant_id).len(), 4);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 # escrow.attest_term(&grant_id, &0, &None);
 # env.ledger().with_mut(|l| l.timestamp += 604_801);
 assert_eq!(escrow.settleable(&vec![&env, grant_id]), vec![&env, grant_id]);
@@ -1374,7 +1411,7 @@ assert_eq!(escrow.settleable(&vec![&env, grant_id]), vec![&env, grant_id]);
 # token::StellarAssetClient::new(&env, &token_id).mint(&sponsor, &10_000_0000000);
 # registry.register(&institution, &Address::generate(&env), &String::from_str(&env, "Kigali Technical College"), &String::from_str(&env, "RW"));
 # registry.verify(&institution);
-# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4);
+# let grant_id = escrow.create_grant(&sponsor, &beneficiary, &institution, &token_id, &50_0000000, &4, &None);
 assert_eq!(escrow.locked_amount(&grant_id), 200_0000000);
 ```
 "#

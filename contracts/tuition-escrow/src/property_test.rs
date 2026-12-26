@@ -64,9 +64,10 @@ struct World {
     escrow_address: Address,
     grant_id: u64,
     terms_total: u32,
+    dispute_window: u64,
 }
 
-fn world(terms_total: u32) -> World {
+fn world(terms_total: u32, dispute_window: Option<u64>) -> World {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -105,6 +106,7 @@ fn world(terms_total: u32) -> World {
         &token_id,
         &TERM_AMOUNT,
         &terms_total,
+        &dispute_window,
     );
     let token = token::TokenClient::new(&env, &token_id);
 
@@ -117,6 +119,7 @@ fn world(terms_total: u32) -> World {
         school_payout,
         grant_id,
         terms_total,
+        dispute_window: dispute_window.unwrap_or(WINDOW),
     }
 }
 
@@ -248,7 +251,7 @@ impl World {
                 let now = self.env.ledger().timestamp();
                 self.env
                     .ledger()
-                    .with_mut(|l| l.timestamp = now + WINDOW + 1);
+                    .with_mut(|l| l.timestamp = now + self.dispute_window + 1);
             }
             Action::Tick => {
                 let now = self.env.ledger().timestamp();
@@ -267,9 +270,13 @@ proptest! {
     #[test]
     fn escrow_invariants_hold_under_any_action_sequence(
         terms_total in 1u32..5,
+        dispute_window in prop_oneof![
+            Just(None),
+            (MIN_DISPUTE_WINDOW..=MAX_DISPUTE_WINDOW).prop_map(Some),
+        ],
         actions in proptest::collection::vec(action_strategy(), 1..24),
     ) {
-        let w = world(terms_total);
+        let w = world(terms_total, dispute_window);
         w.assert_conservation();
         w.assert_escrow_matches_liability();
         w.assert_term_counts_match_timeline();
@@ -289,7 +296,7 @@ proptest! {
         terms_total in 1u32..5,
         actions in proptest::collection::vec(action_strategy(), 1..24),
     ) {
-        let w = world(terms_total);
+        let w = world(terms_total, None);
         let mut highest = 0u32;
         for action in &actions {
             w.apply(action);
@@ -312,7 +319,7 @@ proptest! {
         terms_total in 1u32..4,
         actions in proptest::collection::vec(action_strategy(), 1..32),
     ) {
-        let w = world(terms_total);
+        let w = world(terms_total, None);
         for action in &actions {
             w.apply(action);
         }
@@ -350,7 +357,7 @@ proptest! {
         (terms_total, settled, outcomes, target) in ordering_case(),
     ) {
         prop_assume!(target != settled);
-        let w = world(terms_total);
+        let w = world(terms_total, None);
 
         for index in 0..settled {
             w.escrow.attest_term(&w.grant_id, &index, &None);

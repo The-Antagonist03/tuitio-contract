@@ -40,7 +40,8 @@ pub struct Config {
     pub admin: Address,
     /// `institution-registry` contract consulted for payee legitimacy.
     pub registry: Address,
-    /// Seconds a sponsor has to dispute after an attestation.
+    /// Default seconds a sponsor has to dispute after an attestation, used when
+    /// a grant does not specify a custom window.
     pub dispute_window: u64,
     /// Maximum number of grants processed by a single batched call.
     pub max_batch_size: u32,
@@ -76,6 +77,10 @@ pub struct Grant {
     pub total_refunded: i128,
     /// Cumulative amount of terms that entered dispute.
     pub total_disputed: i128,
+    /// Effective seconds a sponsor has to dispute an attestation for this
+    /// grant — either the per-grant override passed at creation or the
+    /// contract-wide default from [`Config`].
+    pub dispute_window: u64,
 }
 
 /// Per-term settlement state.

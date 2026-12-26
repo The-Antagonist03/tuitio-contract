@@ -2327,4 +2327,3 @@ fn grants_by_sponsor_agrees_with_sponsor_grant_count() {
         f.escrow.sponsor_grant_count(&f.sponsor)
     );
 }
-

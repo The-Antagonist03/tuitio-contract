@@ -163,6 +163,9 @@ beneficiary's grant index. Emits `grant_pruned` once per removed grant.
   `total_released`, `total_refunded`, and `total_disputed` amounts
 - `get_term(grant_id, term_index) -> Result<Term, Error>` — unattested terms
   read as `Pending`; attested terms expose the stored `evidence_hash`
+- `term_counts(grant_id) -> Result<TermCounts, Error>` — returns
+  `{pending, attested, disputed, released, refunded}` counts for a grant so a
+  client can render progress without pulling the whole timeline
 - `get_terms(grant_id) -> Result<Vec<Term>, Error>` — full ordered timeline
 - `beneficiary_grants(beneficiary) -> Vec<u64>` — grant ids for one student
 - `settleable(grant_ids) -> Result<Vec<u64>, Error>` — prefilter a sweep batch

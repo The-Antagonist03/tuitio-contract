@@ -11,8 +11,8 @@
     "tuition_escrow": {
       "artifact": "tuition_escrow.wasm",
       "budget_bytes": 40960,
-      "baseline_bytes": 35815,
-      "notes": "40 KiB. Baseline re-measured on this PR with Rust 1.96.0 and Stellar CLI 27.0.0 after the escrow gained multi-token grants: the create_multi_token_grant entrypoint, the TermAsset and MultiToken storage keys, and the per-term token handling every settlement, refund and valuation path now carries. That is 2,925 B over the previous baseline, which left only 25 B of headroom; roughly 13% is restored here."
+      "baseline_bytes": 37311,
+      "notes": "40 KiB. Baseline re-measured on this PR with Rust 1.96.0 and Stellar CLI 27.0.0 after the escrow gained multi-token grants and the term_counts view: the create_multi_token_grant entrypoint, the TermAsset and MultiToken storage keys, and the per-term token handling every settlement, refund and valuation path now carries. That is 2,925 B over the previous baseline, which left only 25 B of headroom; roughly 13% is restored here."
     }
   }
 }

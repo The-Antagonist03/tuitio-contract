@@ -644,8 +644,8 @@ Generated from `tuition_escrow.wasm`.
 
 | Summary | |
 |---|---|
-| Entrypoints | 24 |
-| Types | 6 |
+| Entrypoints | 25 |
+| Types | 7 |
 | Error enums | 1 |
 | Events | 12 |
 
@@ -1192,6 +1192,35 @@ Result&lt;`u32`, [`EscrowError`](#errors-tuition-escrow-escrowerror)&gt;
 
 **Errors** — [1 `AlreadyInitialized`](#error-tuition-escrow-escrowerror-1), [2 `NotInitialized`](#error-tuition-escrow-escrowerror-2), [3 `GrantNotFound`](#error-tuition-escrow-escrowerror-3), [4 `TermNotFound`](#error-tuition-escrow-escrowerror-4), [5 `InstitutionNotVerified`](#error-tuition-escrow-escrowerror-5), [6 `InvalidAmount`](#error-tuition-escrow-escrowerror-6), [7 `InvalidTermCount`](#error-tuition-escrow-escrowerror-7), [8 `GrantNotActive`](#error-tuition-escrow-escrowerror-8), [9 `TermNotPending`](#error-tuition-escrow-escrowerror-9), [10 `TermNotAttested`](#error-tuition-escrow-escrowerror-10), [11 `TermNotDisputed`](#error-tuition-escrow-escrowerror-11), [12 `OutOfOrderTerm`](#error-tuition-escrow-escrowerror-12), [13 `DisputeWindowOpen`](#error-tuition-escrow-escrowerror-13), [14 `DisputeWindowClosed`](#error-tuition-escrow-escrowerror-14), [15 `Overflow`](#error-tuition-escrow-escrowerror-15), [16 `SettlementInFlight`](#error-tuition-escrow-escrowerror-16), [17 `InvalidDisputeWindow`](#error-tuition-escrow-escrowerror-17), [18 `BatchTooLarge`](#error-tuition-escrow-escrowerror-18), [19 `InvalidEvidenceHash`](#error-tuition-escrow-escrowerror-19), [20 `TemplateNotFound`](#error-tuition-escrow-escrowerror-20), [21 `InvalidBatchSize`](#error-tuition-escrow-escrowerror-21)
 
+<a id="entry-tuition-escrow-term-counts"></a>
+#### `tuition_escrow.term_counts`
+
+```text
+term_counts(grant_id: u64) -> Result<TermCounts, EscrowError>
+```
+
+Counts of a grant's terms broken down by [`TermStatus`].
+
+Returns the summary in one read so a client can render progress without
+pulling the full timeline via [`Self::get_terms`]. Because terms settle
+strictly in order, nothing past `next_term` has ever been written to
+storage, so only indices up through `next_term` are read and the
+remaining tail is folded directly into `pending`.
+
+Counts match the statuses reported by [`Self::get_terms`] and always sum
+to `grant.terms_total`. On a cancelled grant, unsettled terms were never
+written as `Refunded` and therefore still count as `pending`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `grant_id` | `u64` | — |
+
+**Returns**
+
+Result&lt;[`TermCounts`](#type-tuition-escrow-termcounts), [`EscrowError`](#errors-tuition-escrow-escrowerror)&gt;
+
+**Errors** — [1 `AlreadyInitialized`](#error-tuition-escrow-escrowerror-1), [2 `NotInitialized`](#error-tuition-escrow-escrowerror-2), [3 `GrantNotFound`](#error-tuition-escrow-escrowerror-3), [4 `TermNotFound`](#error-tuition-escrow-escrowerror-4), [5 `InstitutionNotVerified`](#error-tuition-escrow-escrowerror-5), [6 `InvalidAmount`](#error-tuition-escrow-escrowerror-6), [7 `InvalidTermCount`](#error-tuition-escrow-escrowerror-7), [8 `GrantNotActive`](#error-tuition-escrow-escrowerror-8), [9 `TermNotPending`](#error-tuition-escrow-escrowerror-9), [10 `TermNotAttested`](#error-tuition-escrow-escrowerror-10), [11 `TermNotDisputed`](#error-tuition-escrow-escrowerror-11), [12 `OutOfOrderTerm`](#error-tuition-escrow-escrowerror-12), [13 `DisputeWindowOpen`](#error-tuition-escrow-escrowerror-13), [14 `DisputeWindowClosed`](#error-tuition-escrow-escrowerror-14), [15 `Overflow`](#error-tuition-escrow-escrowerror-15), [16 `SettlementInFlight`](#error-tuition-escrow-escrowerror-16), [17 `InvalidDisputeWindow`](#error-tuition-escrow-escrowerror-17), [18 `BatchTooLarge`](#error-tuition-escrow-escrowerror-18), [19 `InvalidEvidenceHash`](#error-tuition-escrow-escrowerror-19), [20 `TemplateNotFound`](#error-tuition-escrow-escrowerror-20), [21 `InvalidBatchSize`](#error-tuition-escrow-escrowerror-21)
+
 <a id="entry-tuition-escrow-version"></a>
 #### `tuition_escrow.version`
 
@@ -1262,6 +1291,22 @@ Per-term settlement state.
 | `evidence_hash` | Option&lt;`string`&gt; | Optional document proof submitted with the attestation, such as an<br>IPFS CID or a SHA-256 hex digest. |
 | `release_after` | `u64` | Earliest timestamp at which `release_term` may run, 0 if not attested. |
 | `status` | [`TermStatus`](#type-tuition-escrow-termstatus) | — |
+
+<a id="type-tuition-escrow-termcounts"></a>
+#### Struct `TermCounts`
+
+Counts of a grant's terms grouped by [`TermStatus`].
+
+Returned by `term_counts` so a client can render progress without pulling
+the full per-term timeline. The five fields always sum to `grant.terms_total`.
+
+| Field | Type | Description |
+|---|---|---|
+| `attested` | `u32` | — |
+| `disputed` | `u32` | — |
+| `pending` | `u32` | — |
+| `refunded` | `u32` | — |
+| `released` | `u32` | — |
 
 <a id="type-tuition-escrow-grantstatus"></a>
 #### Enum `GrantStatus`
